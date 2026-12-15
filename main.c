@@ -3,6 +3,7 @@
 #include <pspctrl.h>
 #include <pspgu.h>
 #include <pspgum.h>
+#include <pspdebug.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ int skinMode = 0;      // 0 = Gilla VR, 1 = Gorilla Tag
 int ragdollMode = 1;   // 1 = Ragdoll Fixo, 0 = Estatico
 int gtagColorIdx = 0;  // 0=Preto, 1=Roxo, 2=Azul, 3=Laranja
 int hatMode = 0;       // 0=Nenhum, 1=Festa, 2=Cartola
-int showControls = 0;  // Menu de comandos ao apertar START
+int showControls = 0;  // Menu de comandos ao carregar em START
 int grabbedNode = -1;
 
 float curX = 240.0f, curY = 136.0f;
@@ -109,7 +110,6 @@ void spawn_blood(float x, float y, int count, float speed) {
 
 void reset_gorilla(void) {
     float cx = 240.0f, cy = 136.0f;
-    // Bracos abertos pros lados no estilo Gorilla Tag / Gilla VR
     float coords[NUM_NODES][3] = {
         {cx, cy, 30.0f},                // 0: Torso
         {cx, cy - 46.0f, 22.0f},        // 1: Cabeca
@@ -251,7 +251,6 @@ void update_physics(void) {
             if (nodes[i].x < nodes[i].radius) nodes[i].x = nodes[i].radius;
             if (nodes[i].x > SCR_WIDTH - nodes[i].radius) nodes[i].x = SCR_WIDTH - nodes[i].radius;
         } else if (ragdollMode) {
-            // Ragdoll fixo: gravidade leve + mola suave para manter a pose aberta do gorila
             float targetX = nodes[i].homeX;
             float targetY = nodes[i].homeY + breathY;
             float springX = (targetX - nodes[i].x) * 0.08f;
@@ -336,42 +335,36 @@ void update_physics(void) {
     }
 }
 
-void draw_controls_overlay(void) {
-    // Fundo escuro semi-transparente
-    draw_rect(0, 0, SCR_WIDTH, SCR_HEIGHT, RGBA(10, 12, 18, 210));
-    // Caixa principal
-    draw_rect(64, 28, 352, 216, RGBA(24, 28, 40, 255));
-    draw_rect(64, 28, 352, 4, RGBA(255, 195, 45, 255));
-    draw_rect(64, 240, 352, 4, RGBA(255, 195, 45, 255));
+void draw_controls_text(void) {
+    pspDebugScreenInit();
+    pspDebugScreenSetBackColor(0x00000000);
+    pspDebugScreenSetTextColor(0xFFFFFFFF);
+    pspDebugScreenSetXY(12, 5);
+    pspDebugScreenPrintf("=== COMANDOS - GORILLA PULL ===");
 
-    // Lista visual de botoes e indicadores de funcao
-    // 1. Analogico / D-Pad -> Mover Mao
-    draw_circle(100, 62, 9, RGBA(255, 220, 70, 255), 16);
-    draw_rect(120, 56, 260, 12, RGBA(220, 225, 235, 255));
+    pspDebugScreenSetXY(12, 8);
+    pspDebugScreenPrintf("Analogico / D-Pad : Mover cursor");
 
-    // 2. X (Cruz) -> Agarrar e Puxar
-    draw_circle(100, 90, 9, RGBA(75, 145, 255, 255), 16);
-    draw_rect(120, 84, 230, 12, RGBA(220, 55, 75, 255));
+    pspDebugScreenSetXY(12, 10);
+    pspDebugScreenPrintf("X (Cruz)          : Agarrar e puxar");
 
-    // 3. Quadrado -> Trocar Gilla VR / Gorilla Tag
-    draw_rect(91, 110, 18, 18, RGBA(255, 105, 180, 255));
-    draw_rect(120, 113, 250, 12, RGBA(60, 165, 255, 255));
+    pspDebugScreenSetXY(12, 12);
+    pspDebugScreenPrintf("Quadrado          : Gilla VR / Gorilla Tag");
 
-    // 4. Triangulo -> Ragdoll Fixo / Estatico
-    draw_circle(100, 146, 9, RGBA(65, 215, 130, 255), 16);
-    draw_rect(120, 140, 240, 12, RGBA(155, 100, 235, 255));
+    pspDebugScreenSetXY(12, 14);
+    pspDebugScreenPrintf("Triangulo         : Ragdoll Fixo / Estatico");
 
-    // 5. Circulo -> Onda de Choque
-    draw_circle(100, 174, 9, RGBA(245, 75, 75, 255), 16);
-    draw_rect(120, 168, 210, 12, RGBA(255, 175, 45, 255));
+    pspDebugScreenSetXY(12, 16);
+    pspDebugScreenPrintf("Circulo           : Onda de choque");
 
-    // 6. R / L -> Cor e Chapeu (R) | Curar/Resetar (L)
-    draw_rect(86, 195, 13, 14, RGBA(255, 195, 45, 255));
-    draw_rect(102, 195, 13, 14, RGBA(80, 210, 120, 255));
-    draw_rect(125, 196, 260, 12, RGBA(180, 190, 205, 255));
+    pspDebugScreenSetXY(12, 18);
+    pspDebugScreenPrintf("R                 : Cor e chapeu");
 
-    // Rodape: Aperte START para fechar
-    draw_rect(140, 218, 200, 10, RGBA(255, 215, 65, 255));
+    pspDebugScreenSetXY(12, 20);
+    pspDebugScreenPrintf("L                 : Curar / Resetar");
+
+    pspDebugScreenSetXY(12, 23);
+    pspDebugScreenPrintf("Carrega START para fechar");
 }
 
 void render_scene(void) {
@@ -480,7 +473,9 @@ void render_scene(void) {
     }
 
     if (showControls) {
-        draw_controls_overlay();
+        draw_rect(48, 28, 384, 216, RGBA(15, 18, 28, 235));
+        draw_rect(48, 28, 384, 3, RGBA(255, 195, 45, 255));
+        draw_rect(48, 241, 384, 3, RGBA(255, 195, 45, 255));
     }
 
     unsigned int curCol = (grabbedNode != -1) ? RGBA(255, 70, 70, 255) : RGBA(255, 235, 90, 255);
@@ -489,6 +484,11 @@ void render_scene(void) {
 
     sceGuFinish();
     sceGuSync(0, 0);
+
+    if (showControls) {
+        draw_controls_text();
+    }
+
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
@@ -522,7 +522,6 @@ int main(void) {
         sceCtrlReadBufferPositive(&pad, 1);
         unsigned int pressed = pad.Buttons & ~oldButtons;
 
-        // START abre ou fecha a lista de comandos
         if (pressed & PSP_CTRL_START) {
             showControls = !showControls;
             grabbedNode = -1;

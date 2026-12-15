@@ -55,6 +55,7 @@ Particle particles[MAX_PARTICLES];
 
 int skinMode = 0;      // 0 = Gilla VR, 1 = Gorilla Tag
 int ragdollMode = 1;   // 1 = Ragdoll Fixo, 0 = Estatico
+int strengthLevel = 1; // 0 = Baixa, 1 = Normal, 2 = Alta
 int gtagColorIdx = 0;  // 0=Preto, 1=Roxo, 2=Azul, 3=Laranja
 int hatMode = 0;       // 0=Nenhum, 1=Festa, 2=Cartola
 int showControls = 0;  // Menu de comandos no START
@@ -73,7 +74,6 @@ unsigned int gtagColors[4] = {
     RGBA(225, 115, 25, 255)
 };
 
-// Fonte bitmap 5x7 compacta para desenhar texto real no PSPGU
 typedef struct {
     char ch;
     unsigned char rows[7];
@@ -214,10 +214,20 @@ void spawn_blood(float x, float y, int count, float speed) {
     }
 }
 
+float get_stretch_mult(void) {
+    if (strengthLevel == 0) return 2.45f; // Forca baixa: mais dificil de arrancar
+    if (strengthLevel == 2) return 1.55f; // Forca alta: arranca facil
+    return 1.95f;                         // Forca normal
+}
+
+float get_pull_speed(void) {
+    if (strengthLevel == 0) return 3.6f;
+    if (strengthLevel == 2) return 7.2f;
+    return 5.4f;
+}
+
 void reset_gorilla(void) {
     float cx = 240.0f, cy = 128.0f;
-    // 0: TorsoSup (ancorado), 1: TorsoInf (divisivel no meio), 2: Cabeca
-    // 3: CotoveloEsq, 4: MaoEsq, 5: CotoveloDir, 6: MaoDir
     float coords[NUM_NODES][3] = {
         {cx, cy, 24.0f},                 // 0: Torso Superior
         {cx, cy + 24.0f, 22.0f},        // 1: Torso Inferior (metade de baixo)
@@ -245,17 +255,25 @@ void reset_gorilla(void) {
         {5, 6}  // Braco Dir
     };
 
+    float mult = get_stretch_mult();
     for (int i = 0; i < NUM_JOINTS; i++) {
         joints[i].a = links[i][0];
         joints[i].b = links[i][1];
         float dx = nodes[links[i][1]].homeX - nodes[links[i][0]].homeX;
         float dy = nodes[links[i][1]].homeY - nodes[links[i][0]].homeY;
         joints[i].restLen = sqrtf(dx*dx + dy*dy);
-        joints[i].maxStretch = joints[i].restLen * 1.95f;
+        joints[i].maxStretch = joints[i].restLen * mult;
         joints[i].broken = 0;
         joints[i].breakTimer = 0.0f;
     }
     grabbedNode = -1;
+}
+
+void update_stretch_limits(void) {
+    float mult = get_stretch_mult();
+    for (int i = 0; i < NUM_JOINTS; i++) {
+        joints[i].maxStretch = joints[i].restLen * mult;
+    }
 }
 
 void draw_cheese_pull(float x1, float y1, float x2, float y2, float progress) {
@@ -315,8 +333,8 @@ void update_physics(void) {
         }
 
         if (nodes[i].detached) {
-            float vx = (nodes[i].x - nodes[i].oldX) * 0.96f;
-            float vy = (nodes[i].y - nodes[i].oldY) * 0.96f + 0.36f;
+            float vx = (nodes[i].x - nodes[i].oldX) * 0.965f;
+            float vy = (nodes[i].y - nodes[i].oldY) * 0.965f + 0.36f;
             nodes[i].oldX = nodes[i].x;
             nodes[i].oldY = nodes[i].y;
             nodes[i].x += vx;
@@ -331,13 +349,9 @@ void update_physics(void) {
             if (nodes[i].x < nodes[i].radius) nodes[i].x = nodes[i].radius;
             if (nodes[i].x > SCR_WIDTH - nodes[i].radius) nodes[i].x = SCR_WIDTH - nodes[i].radius;
         } else if (ragdollMode) {
-            float targetX = nodes[i].homeX;
-            float targetY = nodes[i].homeY + breathY;
-            float springX = (targetX - nodes[i].x) * 0.08f;
-            float springY = (targetY - nodes[i].y) * 0.08f;
-
-            float vx = (nodes[i].x - nodes[i].oldX) * 0.92f + springX;
-            float vy = (nodes[i].y - nodes[i].oldY) * 0.92f + 0.14f + springY;
+            // Ragdoll real: balanco livre com gravidade e inercia
+            float vx = (nodes[i].x - nodes[i].oldX) * 0.96f;
+            float vy = (nodes[i].y - nodes[i].oldY) * 0.96f + 0.28f;
             nodes[i].oldX = nodes[i].x;
             nodes[i].oldY = nodes[i].y;
             nodes[i].x += vx;
@@ -346,9 +360,11 @@ void update_physics(void) {
             float floorY = SCR_HEIGHT - 14.0f - nodes[i].radius;
             if (nodes[i].y > floorY) {
                 nodes[i].y = floorY;
-                nodes[i].oldX = nodes[i].x - vx * 0.7f;
-                nodes[i].oldY = nodes[i].y + vy * 0.3f;
+                nodes[i].oldX = nodes[i].x - vx * 0.72f;
+                nodes[i].oldY = nodes[i].y + vy * 0.35f;
             }
+            if (nodes[i].x < nodes[i].radius) nodes[i].x = nodes[i].radius;
+            if (nodes[i].x > SCR_WIDTH - nodes[i].radius) nodes[i].x = SCR_WIDTH - nodes[i].radius;
         } else {
             float targetY = nodes[i].homeY + breathY;
             nodes[i].x += (nodes[i].homeX - nodes[i].x) * 0.25f;
@@ -372,15 +388,15 @@ void update_physics(void) {
                 joints[j].broken = 1;
                 joints[j].breakTimer = 1.0f;
                 b->detached = 1;
-                if (j == 2) nodes[4].detached = 1; // Ombro esq solta mao esq
-                if (j == 4) nodes[6].detached = 1; // Ombro dir solta mao dir
+                if (j == 2) nodes[4].detached = 1;
+                if (j == 4) nodes[6].detached = 1;
                 spawn_blood((a->x + b->x)*0.5f, (a->y + b->y)*0.5f, 28, 4.8f);
                 continue;
             }
 
             if (ragdollMode || grabbedNode == joints[j].b || a->detached) {
                 float diff = (joints[j].restLen - dist) / dist;
-                float stiffness = (grabbedNode == joints[j].b) ? 0.35f : 0.5f;
+                float stiffness = (grabbedNode == joints[j].b) ? 0.25f : 0.48f;
                 float ox = dx * diff * stiffness;
                 float oy = dy * diff * stiffness;
                 if (!a->pinned && grabbedNode != joints[j].a) { a->x -= ox * 0.5f; a->y -= oy * 0.5f; }
@@ -416,21 +432,25 @@ void update_physics(void) {
 }
 
 void draw_controls_menu_gu(void) {
-    draw_rect(36, 22, 408, 228, RGBA(14, 17, 28, 240));
-    draw_rect(36, 22, 408, 3, RGBA(255, 200, 40, 255));
-    draw_rect(36, 247, 408, 3, RGBA(255, 200, 40, 255));
+    draw_rect(32, 18, 416, 236, RGBA(14, 17, 28, 242));
+    draw_rect(32, 18, 416, 3, RGBA(255, 200, 40, 255));
+    draw_rect(32, 251, 416, 3, RGBA(255, 200, 40, 255));
 
-    draw_text(95, 34, "COMANDOS - GORILLA PULL", 2.0f, RGBA(255, 215, 50, 255));
+    draw_text(95, 28, "COMANDOS - GORILLA PULL", 2.0f, RGBA(255, 215, 50, 255));
 
-    draw_text(52, 62, "ANALOGICO / D-PAD : MOVER CURSOR", 1.5f, RGBA(235, 240, 250, 255));
-    draw_text(52, 84, "X (CRUZ)          : AGARRAR E PUXAR", 1.5f, RGBA(110, 185, 255, 255));
-    draw_text(52, 106, "QUADRADO          : GILLA / GORILLA TAG", 1.5f, RGBA(255, 130, 195, 255));
-    draw_text(52, 128, "TRIANGULO         : RAGDOLL / ESTATICO", 1.5f, RGBA(120, 235, 155, 255));
-    draw_text(52, 150, "CIRCULO           : ONDA DE CHOQUE", 1.5f, RGBA(255, 110, 110, 255));
-    draw_text(52, 172, "R                 : COR E CHAPEU", 1.5f, RGBA(255, 205, 80, 255));
-    draw_text(52, 194, "L                 : CURAR / RESETAR", 1.5f, RGBA(150, 215, 255, 255));
+    draw_text(48, 54, "ANALOGICO / D-PAD : MOVER CURSOR", 1.45f, RGBA(235, 240, 250, 255));
+    draw_text(48, 74, "X (CRUZ)          : AGARRAR E PUXAR", 1.45f, RGBA(110, 185, 255, 255));
+    draw_text(48, 94, "QUADRADO          : GILLA / GORILLA TAG", 1.45f, RGBA(255, 130, 195, 255));
+    draw_text(48, 114, "TRIANGULO         : RAGDOLL / ESTATICO", 1.45f, RGBA(120, 235, 155, 255));
+    draw_text(48, 134, "CIRCULO           : ONDA DE CHOQUE", 1.45f, RGBA(255, 110, 110, 255));
+    draw_text(48, 154, "SELECT            : NIVEL DE FORCA", 1.45f, RGBA(255, 190, 90, 255));
+    draw_text(48, 174, "R                 : COR E CHAPEU", 1.45f, RGBA(255, 205, 80, 255));
+    draw_text(48, 194, "L                 : CURAR / RESETAR", 1.45f, RGBA(150, 215, 255, 255));
 
-    draw_text(112, 222, "APERTE START PARA FECHAR", 1.6f, RGBA(255, 225, 70, 255));
+    const char* fLabel = (strengthLevel == 0) ? "FORCA ATUAL: BAIXA" :
+                         (strengthLevel == 2) ? "FORCA ATUAL: ALTA" : "FORCA ATUAL: NORMAL";
+    draw_text(130, 214, fLabel, 1.45f, RGBA(255, 225, 95, 255));
+    draw_text(112, 232, "APERTE START PARA FECHAR", 1.5f, RGBA(255, 225, 70, 255));
 }
 
 void render_scene(void) {
@@ -455,7 +475,6 @@ void render_scene(void) {
     unsigned int darkFur = (skinMode == 0) ? RGBA(10, 58, 175, 255) : RGBA(20, 20, 24, 255);
     int segs = (skinMode == 0) ? 24 : 7;
 
-    // Efeito Cheese Pull em juntas esticadas ou recem-rompidas
     for (int j = 0; j < NUM_JOINTS; j++) {
         Node* a = &nodes[joints[j].a];
         Node* b = &nodes[joints[j].b];
@@ -473,7 +492,6 @@ void render_scene(void) {
         }
     }
 
-    // Bracos (juntas 2, 3, 4, 5)
     int armJoints[4] = {2, 3, 4, 5};
     for (int k = 0; k < 4; k++) {
         int j = armJoints[k];
@@ -485,22 +503,18 @@ void render_scene(void) {
         }
     }
 
-    // Tronco Inferior (no 1 - divisivel no meio do tronco)
+    // Tronco Inferior (no 1) + barriga cinza presa nele
     draw_circle(nodes[1].x, nodes[1].y, nodes[1].radius + 2.0f, darkFur, segs);
     draw_circle(nodes[1].x, nodes[1].y, nodes[1].radius, furCol, segs);
+    if (skinMode == 0) {
+        draw_circle(nodes[1].x, nodes[1].y + 2.0f, 14.0f, RGBA(155, 160, 168, 255), 20);
+    } else {
+        draw_circle(nodes[1].x, nodes[1].y + 2.0f, 13.0f, RGBA(175, 178, 182, 255), 6);
+    }
 
     // Tronco Superior (no 0)
     draw_circle(nodes[0].x, nodes[0].y, nodes[0].radius + 2.0f, darkFur, segs);
     draw_circle(nodes[0].x, nodes[0].y, nodes[0].radius, furCol, segs);
-
-    // Peitoral / barriga cinza caracteristica
-    float bellyX = (nodes[0].x + nodes[1].x) * 0.5f;
-    float bellyY = (nodes[0].y + nodes[1].y) * 0.5f + 4.0f;
-    if (skinMode == 0) {
-        draw_circle(bellyX, bellyY, 15.0f, RGBA(155, 160, 168, 255), 20);
-    } else {
-        draw_circle(bellyX, bellyY, 14.0f, RGBA(175, 178, 182, 255), 6);
-    }
 
     // Cotovelos e Maos (nos 3..6)
     for (int i = 3; i <= 6; i++) {
@@ -517,7 +531,6 @@ void render_scene(void) {
     draw_circle(hx, hy, 21.5f, furCol, segs);
 
     if (skinMode == 0) {
-        // Gilla VR: olhos grandes esbugalhados juntos e boca retangular escura
         draw_circle(hx - 6.0f, hy - 6.0f, 8.0f, RGBA(245, 245, 250, 255), 18);
         draw_circle(hx + 6.0f, hy - 6.0f, 8.0f, RGBA(245, 245, 250, 255), 18);
         draw_circle(hx - 5.0f, hy - 6.0f, 4.0f, RGBA(12, 12, 16, 255), 14);
@@ -525,7 +538,6 @@ void render_scene(void) {
         draw_rect(hx - 11.0f, hy + 1.0f, 22.0f, 16.0f, RGBA(175, 180, 188, 255));
         draw_rect(hx - 8.0f, hy + 4.0f, 16.0f, 11.0f, RGBA(22, 14, 18, 255));
     } else {
-        // Gorilla Tag: mascara cinza em T facetada e olhos expressivos
         draw_rect(hx - 13.0f, hy - 10.0f, 26.0f, 11.0f, RGBA(185, 188, 192, 255));
         draw_rect(hx - 8.0f, hy + 1.0f, 16.0f, 15.0f, RGBA(185, 188, 192, 255));
         draw_rect(hx - 10.5f, hy - 8.5f, 7.5f, 7.5f, RGBA(255, 255, 255, 255));
@@ -606,14 +618,15 @@ int main(void) {
         }
 
         if (!showControls) {
+            float spd = get_pull_speed();
             float ax = ((float)pad.Lx - 128.0f) / 128.0f;
             float ay = ((float)pad.Ly - 128.0f) / 128.0f;
-            if (fabsf(ax) > 0.18f) curX += ax * 5.2f;
-            if (fabsf(ay) > 0.18f) curY += ay * 5.2f;
-            if (pad.Buttons & PSP_CTRL_LEFT)  curX -= 4.0f;
-            if (pad.Buttons & PSP_CTRL_RIGHT) curX += 4.0f;
-            if (pad.Buttons & PSP_CTRL_UP)    curY -= 4.0f;
-            if (pad.Buttons & PSP_CTRL_DOWN)  curY += 4.0f;
+            if (fabsf(ax) > 0.18f) curX += ax * spd;
+            if (fabsf(ay) > 0.18f) curY += ay * spd;
+            if (pad.Buttons & PSP_CTRL_LEFT)  curX -= spd * 0.8f;
+            if (pad.Buttons & PSP_CTRL_RIGHT) curX += spd * 0.8f;
+            if (pad.Buttons & PSP_CTRL_UP)    curY -= spd * 0.8f;
+            if (pad.Buttons & PSP_CTRL_DOWN)  curY += spd * 0.8f;
 
             if (curX < 6.0f) curX = 6.0f;
             if (curX > SCR_WIDTH - 6.0f) curX = SCR_WIDTH - 6.0f;
@@ -645,17 +658,23 @@ int main(void) {
                 ragdollMode = 1 - ragdollMode;
             }
 
+            if (pressed & PSP_CTRL_SELECT) {
+                strengthLevel = (strengthLevel + 1) % 3;
+                update_stretch_limits();
+            }
+
             if (pressed & PSP_CTRL_CIRCLE) {
                 shockX = curX;
                 shockY = curY;
                 shockRadius = 8.0f;
+                float impulse = (strengthLevel == 0) ? 12.0f : (strengthLevel == 2) ? 26.0f : 18.0f;
                 for (int i = 1; i < NUM_NODES; i++) {
                     float dx = nodes[i].x - curX;
                     float dy = nodes[i].y - curY;
                     float d = sqrtf(dx*dx + dy*dy);
                     if (d < 85.0f && d > 0.1f) {
-                        nodes[i].oldX -= (dx / d) * 18.0f;
-                        nodes[i].oldY -= (dy / d) * 18.0f - 6.0f;
+                        nodes[i].oldX -= (dx / d) * impulse;
+                        nodes[i].oldY -= (dy / d) * impulse - 6.0f;
                     }
                 }
             }

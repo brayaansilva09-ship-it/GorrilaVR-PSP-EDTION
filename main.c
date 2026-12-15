@@ -3,7 +3,6 @@
 #include <pspctrl.h>
 #include <pspgu.h>
 #include <pspgum.h>
-#include <pspdebug.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +27,6 @@ typedef struct {
     float radius;
     int pinned;
     int detached;
-    int partType; // 0=torso, 1=head, 2=elbowL, 3=handL, 4=elbowR, 5=handR
 } Node;
 
 typedef struct {
@@ -45,9 +43,11 @@ typedef struct {
     int life;
 } Particle;
 
-#define NUM_NODES 6
-#define NUM_JOINTS 5
-#define MAX_PARTICLES 160
+// 0=TorsoSup, 1=TorsoInf, 2=Cabeca, 3=CotoveloEsq, 4=MaoEsq, 5=CotoveloDir, 6=MaoDir
+#define NUM_NODES 7
+// 0=TorsoSup-TorsoInf, 1=TorsoSup-Cabeca, 2=TorsoSup-CotEsq, 3=CotEsq-MaoEsq, 4=TorsoSup-CotDir, 5=CotDir-MaoDir
+#define NUM_JOINTS 6
+#define MAX_PARTICLES 180
 
 Node nodes[NUM_NODES];
 Joint joints[NUM_JOINTS];
@@ -57,14 +57,13 @@ int skinMode = 0;      // 0 = Gilla VR, 1 = Gorilla Tag
 int ragdollMode = 1;   // 1 = Ragdoll Fixo, 0 = Estatico
 int gtagColorIdx = 0;  // 0=Preto, 1=Roxo, 2=Azul, 3=Laranja
 int hatMode = 0;       // 0=Nenhum, 1=Festa, 2=Cartola
-int showControls = 0;  // Menu de comandos ao carregar em START
+int showControls = 0;  // Menu de comandos no START
 int grabbedNode = -1;
 
 float curX = 240.0f, curY = 136.0f;
 float shockX = 0.0f, shockY = 0.0f, shockRadius = 0.0f;
 float animTime = 0.0f;
 
-// Cores ABGR (formato nativo PSP GU)
 #define RGBA(r,g,b,a) (((a)<<24)|((b)<<16)|((g)<<8)|(r))
 
 unsigned int gtagColors[4] = {
@@ -72,6 +71,51 @@ unsigned int gtagColors[4] = {
     RGBA(118, 42, 185, 255),
     RGBA(30, 110, 220, 255),
     RGBA(225, 115, 25, 255)
+};
+
+// Fonte bitmap 5x7 compacta para desenhar texto real no PSPGU
+typedef struct {
+    char ch;
+    unsigned char rows[7];
+} Glyph5x7;
+
+static const Glyph5x7 font5x7[] = {
+    {'A', {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}},
+    {'B', {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}},
+    {'C', {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}},
+    {'D', {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}},
+    {'E', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}},
+    {'F', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}},
+    {'G', {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}},
+    {'H', {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}},
+    {'I', {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}},
+    {'J', {0x07,0x02,0x02,0x02,0x12,0x12,0x0C}},
+    {'K', {0x11,0x12,0x14,0x18,0x14,0x12,0x11}},
+    {'L', {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
+    {'M', {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}},
+    {'N', {0x11,0x19,0x15,0x13,0x11,0x11,0x11}},
+    {'O', {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}},
+    {'P', {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}},
+    {'Q', {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}},
+    {'R', {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}},
+    {'S', {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}},
+    {'T', {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}},
+    {'U', {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}},
+    {'V', {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}},
+    {'W', {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}},
+    {'X', {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}},
+    {'Y', {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}},
+    {'Z', {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}},
+    {'0', {0x0E,0x13,0x15,0x15,0x19,0x11,0x0E}},
+    {'1', {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}},
+    {'2', {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}},
+    {'3', {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}},
+    {':', {0x00,0x04,0x04,0x00,0x04,0x04,0x00}},
+    {'-', {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}},
+    {'/', {0x01,0x02,0x02,0x04,0x08,0x08,0x10}},
+    {'(', {0x02,0x04,0x08,0x08,0x08,0x04,0x02}},
+    {')', {0x08,0x04,0x02,0x02,0x02,0x04,0x08}},
+    {' ', {0x00,0x00,0x00,0x00,0x00,0x00,0x00}}
 };
 
 int exit_callback(int arg1, int arg2, void *common) {
@@ -91,62 +135,37 @@ void setup_callbacks(void) {
     if (thid >= 0) sceKernelStartThread(thid, 0, 0);
 }
 
-void spawn_blood(float x, float y, int count, float speed) {
-    for (int i = 0; i < MAX_PARTICLES && count > 0; i++) {
-        if (particles[i].life <= 0) {
-            float ang = ((float)(rand() % 360)) * 3.14159f / 180.0f;
-            float spd = ((float)(rand() % 100) / 100.0f) * speed + 0.5f;
-            particles[i].x = x;
-            particles[i].y = y;
-            particles[i].vx = cosf(ang) * spd;
-            particles[i].vy = sinf(ang) * spd - 1.2f;
-            particles[i].size = (float)(rand() % 3 + 2);
-            particles[i].color = (rand() % 2 == 0) ? RGBA(210, 15, 25, 255) : RGBA(150, 5, 12, 255);
-            particles[i].life = 35 + (rand() % 35);
-            count--;
-        }
-    }
-}
-
-void reset_gorilla(void) {
-    float cx = 240.0f, cy = 136.0f;
-    float coords[NUM_NODES][3] = {
-        {cx, cy, 30.0f},                // 0: Torso
-        {cx, cy - 46.0f, 22.0f},        // 1: Cabeca
-        {cx - 56.0f, cy - 4.0f, 13.0f}, // 2: Cotovelo Esq
-        {cx - 90.0f, cy + 20.0f, 15.0f},// 3: Mao Esq
-        {cx + 56.0f, cy - 4.0f, 13.0f}, // 4: Cotovelo Dir
-        {cx + 90.0f, cy + 20.0f, 15.0f} // 5: Mao Dir
-    };
-
-    for (int i = 0; i < NUM_NODES; i++) {
-        nodes[i].x = nodes[i].oldX = nodes[i].homeX = coords[i][0];
-        nodes[i].y = nodes[i].oldY = nodes[i].homeY = coords[i][1];
-        nodes[i].radius = coords[i][2];
-        nodes[i].pinned = (i == 0) ? 1 : 0;
-        nodes[i].detached = 0;
-        nodes[i].partType = i;
-    }
-
-    int links[NUM_JOINTS][2] = {{0,1}, {0,2}, {2,3}, {0,4}, {4,5}};
-    for (int i = 0; i < NUM_JOINTS; i++) {
-        joints[i].a = links[i][0];
-        joints[i].b = links[i][1];
-        float dx = nodes[links[i][1]].homeX - nodes[links[i][0]].homeX;
-        float dy = nodes[links[i][1]].homeY - nodes[links[i][0]].homeY;
-        joints[i].restLen = sqrtf(dx*dx + dy*dy);
-        joints[i].maxStretch = joints[i].restLen * 2.25f;
-        joints[i].broken = 0;
-        joints[i].breakTimer = 0.0f;
-    }
-    grabbedNode = -1;
-}
-
 void draw_rect(float x, float y, float w, float h, unsigned int color) {
     Vertex* v = (Vertex*)sceGuGetMemory(2 * sizeof(Vertex));
     v[0].color = color; v[0].x = x;     v[0].y = y;     v[0].z = 0.0f;
     v[1].color = color; v[1].x = x + w; v[1].y = y + h; v[1].z = 0.0f;
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
+}
+
+void draw_char(float x, float y, char c, float scale, unsigned int color) {
+    char up = (c >= 'a' && c <= 'z') ? (c - 'a' + 'A') : c;
+    const unsigned char* rows = font5x7[sizeof(font5x7)/sizeof(font5x7[0]) - 1].rows;
+    for (int i = 0; i < (int)(sizeof(font5x7)/sizeof(font5x7[0])); i++) {
+        if (font5x7[i].ch == up) {
+            rows = font5x7[i].rows;
+            break;
+        }
+    }
+    for (int r = 0; r < 7; r++) {
+        for (int col = 0; col < 5; col++) {
+            if (rows[r] & (1 << (4 - col))) {
+                draw_rect(x + col * scale, y + r * scale, scale, scale, color);
+            }
+        }
+    }
+}
+
+void draw_text(float x, float y, const char* str, float scale, unsigned int color) {
+    float cx = x;
+    for (int i = 0; str[i] != '\0'; i++) {
+        draw_char(cx, y, str[i], scale, color);
+        cx += 6.0f * scale;
+    }
 }
 
 void draw_circle(float cx, float cy, float r, unsigned int color, int segs) {
@@ -176,6 +195,67 @@ void draw_thick_line(float x1, float y1, float x2, float y2, float thickness, un
     v[2].color = color; v[2].x = x2 + nx; v[2].y = y2 + ny; v[2].z = 0.0f;
     v[3].color = color; v[3].x = x2 - nx; v[3].y = y2 - ny; v[3].z = 0.0f;
     sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 4, 0, v);
+}
+
+void spawn_blood(float x, float y, int count, float speed) {
+    for (int i = 0; i < MAX_PARTICLES && count > 0; i++) {
+        if (particles[i].life <= 0) {
+            float ang = ((float)(rand() % 360)) * 3.14159f / 180.0f;
+            float spd = ((float)(rand() % 100) / 100.0f) * speed + 0.5f;
+            particles[i].x = x;
+            particles[i].y = y;
+            particles[i].vx = cosf(ang) * spd;
+            particles[i].vy = sinf(ang) * spd - 1.2f;
+            particles[i].size = (float)(rand() % 3 + 2);
+            particles[i].color = (rand() % 2 == 0) ? RGBA(215, 15, 25, 255) : RGBA(150, 5, 12, 255);
+            particles[i].life = 40 + (rand() % 35);
+            count--;
+        }
+    }
+}
+
+void reset_gorilla(void) {
+    float cx = 240.0f, cy = 128.0f;
+    // 0: TorsoSup (ancorado), 1: TorsoInf (divisivel no meio), 2: Cabeca
+    // 3: CotoveloEsq, 4: MaoEsq, 5: CotoveloDir, 6: MaoDir
+    float coords[NUM_NODES][3] = {
+        {cx, cy, 24.0f},                 // 0: Torso Superior
+        {cx, cy + 24.0f, 22.0f},        // 1: Torso Inferior (metade de baixo)
+        {cx, cy - 42.0f, 22.0f},        // 2: Cabeca
+        {cx - 58.0f, cy - 2.0f, 13.0f}, // 3: Cotovelo Esq
+        {cx - 94.0f, cy + 22.0f, 15.0f},// 4: Mao Esq
+        {cx + 58.0f, cy - 2.0f, 13.0f}, // 5: Cotovelo Dir
+        {cx + 94.0f, cy + 22.0f, 15.0f} // 6: Mao Dir
+    };
+
+    for (int i = 0; i < NUM_NODES; i++) {
+        nodes[i].x = nodes[i].oldX = nodes[i].homeX = coords[i][0];
+        nodes[i].y = nodes[i].oldY = nodes[i].homeY = coords[i][1];
+        nodes[i].radius = coords[i][2];
+        nodes[i].pinned = (i == 0) ? 1 : 0;
+        nodes[i].detached = 0;
+    }
+
+    int links[NUM_JOINTS][2] = {
+        {0, 1}, // Meio do tronco (divide o tronco em cima/baixo)
+        {0, 2}, // Pescoco
+        {0, 3}, // Ombro Esq
+        {3, 4}, // Braco Esq
+        {0, 5}, // Ombro Dir
+        {5, 6}  // Braco Dir
+    };
+
+    for (int i = 0; i < NUM_JOINTS; i++) {
+        joints[i].a = links[i][0];
+        joints[i].b = links[i][1];
+        float dx = nodes[links[i][1]].homeX - nodes[links[i][0]].homeX;
+        float dy = nodes[links[i][1]].homeY - nodes[links[i][0]].homeY;
+        joints[i].restLen = sqrtf(dx*dx + dy*dy);
+        joints[i].maxStretch = joints[i].restLen * 1.95f;
+        joints[i].broken = 0;
+        joints[i].breakTimer = 0.0f;
+    }
+    grabbedNode = -1;
 }
 
 void draw_cheese_pull(float x1, float y1, float x2, float y2, float progress) {
@@ -216,7 +296,7 @@ void update_physics(void) {
     if (showControls) return;
 
     animTime += 0.05f;
-    float breathY = sinf(animTime) * 2.2f;
+    float breathY = sinf(animTime) * 2.0f;
     nodes[0].x = nodes[0].homeX;
     nodes[0].y = nodes[0].homeY + breathY;
 
@@ -236,7 +316,7 @@ void update_physics(void) {
 
         if (nodes[i].detached) {
             float vx = (nodes[i].x - nodes[i].oldX) * 0.96f;
-            float vy = (nodes[i].y - nodes[i].oldY) * 0.96f + 0.35f;
+            float vy = (nodes[i].y - nodes[i].oldY) * 0.96f + 0.36f;
             nodes[i].oldX = nodes[i].x;
             nodes[i].oldY = nodes[i].y;
             nodes[i].x += vx;
@@ -245,8 +325,8 @@ void update_physics(void) {
             float floorY = SCR_HEIGHT - 14.0f - nodes[i].radius;
             if (nodes[i].y > floorY) {
                 nodes[i].y = floorY;
-                nodes[i].oldX = nodes[i].x - vx * 0.75f;
-                nodes[i].oldY = nodes[i].y + vy * 0.35f;
+                nodes[i].oldX = nodes[i].x - vx * 0.72f;
+                nodes[i].oldY = nodes[i].y + vy * 0.3f;
             }
             if (nodes[i].x < nodes[i].radius) nodes[i].x = nodes[i].radius;
             if (nodes[i].x > SCR_WIDTH - nodes[i].radius) nodes[i].x = SCR_WIDTH - nodes[i].radius;
@@ -292,9 +372,9 @@ void update_physics(void) {
                 joints[j].broken = 1;
                 joints[j].breakTimer = 1.0f;
                 b->detached = 1;
-                if (j == 1) nodes[3].detached = 1;
-                if (j == 3) nodes[5].detached = 1;
-                spawn_blood((a->x + b->x)*0.5f, (a->y + b->y)*0.5f, 24, 4.5f);
+                if (j == 2) nodes[4].detached = 1; // Ombro esq solta mao esq
+                if (j == 4) nodes[6].detached = 1; // Ombro dir solta mao dir
+                spawn_blood((a->x + b->x)*0.5f, (a->y + b->y)*0.5f, 28, 4.8f);
                 continue;
             }
 
@@ -335,36 +415,22 @@ void update_physics(void) {
     }
 }
 
-void draw_controls_text(void) {
-    pspDebugScreenInit();
-    pspDebugScreenSetBackColor(0x00000000);
-    pspDebugScreenSetTextColor(0xFFFFFFFF);
-    pspDebugScreenSetXY(12, 5);
-    pspDebugScreenPrintf("=== COMANDOS - GORILLA PULL ===");
+void draw_controls_menu_gu(void) {
+    draw_rect(36, 22, 408, 228, RGBA(14, 17, 28, 240));
+    draw_rect(36, 22, 408, 3, RGBA(255, 200, 40, 255));
+    draw_rect(36, 247, 408, 3, RGBA(255, 200, 40, 255));
 
-    pspDebugScreenSetXY(12, 8);
-    pspDebugScreenPrintf("Analogico / D-Pad : Mover cursor");
+    draw_text(95, 34, "COMANDOS - GORILLA PULL", 2.0f, RGBA(255, 215, 50, 255));
 
-    pspDebugScreenSetXY(12, 10);
-    pspDebugScreenPrintf("X (Cruz)          : Agarrar e puxar");
+    draw_text(52, 62, "ANALOGICO / D-PAD : MOVER CURSOR", 1.5f, RGBA(235, 240, 250, 255));
+    draw_text(52, 84, "X (CRUZ)          : AGARRAR E PUXAR", 1.5f, RGBA(110, 185, 255, 255));
+    draw_text(52, 106, "QUADRADO          : GILLA / GORILLA TAG", 1.5f, RGBA(255, 130, 195, 255));
+    draw_text(52, 128, "TRIANGULO         : RAGDOLL / ESTATICO", 1.5f, RGBA(120, 235, 155, 255));
+    draw_text(52, 150, "CIRCULO           : ONDA DE CHOQUE", 1.5f, RGBA(255, 110, 110, 255));
+    draw_text(52, 172, "R                 : COR E CHAPEU", 1.5f, RGBA(255, 205, 80, 255));
+    draw_text(52, 194, "L                 : CURAR / RESETAR", 1.5f, RGBA(150, 215, 255, 255));
 
-    pspDebugScreenSetXY(12, 12);
-    pspDebugScreenPrintf("Quadrado          : Gilla VR / Gorilla Tag");
-
-    pspDebugScreenSetXY(12, 14);
-    pspDebugScreenPrintf("Triangulo         : Ragdoll Fixo / Estatico");
-
-    pspDebugScreenSetXY(12, 16);
-    pspDebugScreenPrintf("Circulo           : Onda de choque");
-
-    pspDebugScreenSetXY(12, 18);
-    pspDebugScreenPrintf("R                 : Cor e chapeu");
-
-    pspDebugScreenSetXY(12, 20);
-    pspDebugScreenPrintf("L                 : Curar / Resetar");
-
-    pspDebugScreenSetXY(12, 23);
-    pspDebugScreenPrintf("Carrega START para fechar");
+    draw_text(112, 222, "APERTE START PARA FECHAR", 1.6f, RGBA(255, 225, 70, 255));
 }
 
 void render_scene(void) {
@@ -378,17 +444,18 @@ void render_scene(void) {
     sceGuClear(GU_COLOR_BUFFER_BIT);
 
     if (skinMode == 0) {
-        draw_circle(240.0f, 140.0f, 135.0f, RGBA(75, 14, 22, 255), 24);
+        draw_circle(240.0f, 140.0f, 140.0f, RGBA(82, 14, 22, 255), 28);
         draw_rect(0, SCR_HEIGHT - 14, SCR_WIDTH, 14, RGBA(28, 26, 36, 255));
     } else {
-        draw_circle(240.0f, 95.0f, 110.0f, RGBA(72, 115, 75, 255), 24);
+        draw_circle(240.0f, 95.0f, 115.0f, RGBA(72, 115, 75, 255), 28);
         draw_rect(0, SCR_HEIGHT - 14, SCR_WIDTH, 14, RGBA(52, 38, 26, 255));
     }
 
     unsigned int furCol = (skinMode == 0) ? RGBA(18, 95, 245, 255) : gtagColors[gtagColorIdx];
-    unsigned int darkFur = (skinMode == 0) ? RGBA(10, 60, 180, 255) : RGBA(20, 20, 24, 255);
+    unsigned int darkFur = (skinMode == 0) ? RGBA(10, 58, 175, 255) : RGBA(20, 20, 24, 255);
     int segs = (skinMode == 0) ? 24 : 7;
 
+    // Efeito Cheese Pull em juntas esticadas ou recem-rompidas
     for (int j = 0; j < NUM_JOINTS; j++) {
         Node* a = &nodes[joints[j].a];
         Node* b = &nodes[joints[j].b];
@@ -406,7 +473,8 @@ void render_scene(void) {
         }
     }
 
-    int armJoints[4] = {1, 2, 3, 4};
+    // Bracos (juntas 2, 3, 4, 5)
+    int armJoints[4] = {2, 3, 4, 5};
     for (int k = 0; k < 4; k++) {
         int j = armJoints[k];
         if (!joints[j].broken) {
@@ -417,36 +485,53 @@ void render_scene(void) {
         }
     }
 
-    draw_circle(nodes[0].x, nodes[0].y, 32.0f, darkFur, segs);
-    draw_circle(nodes[0].x, nodes[0].y, 29.0f, furCol, segs);
-    draw_circle(nodes[0].x, nodes[0].y + 3.0f, 16.0f, RGBA(155, 160, 168, 255), segs);
+    // Tronco Inferior (no 1 - divisivel no meio do tronco)
+    draw_circle(nodes[1].x, nodes[1].y, nodes[1].radius + 2.0f, darkFur, segs);
+    draw_circle(nodes[1].x, nodes[1].y, nodes[1].radius, furCol, segs);
 
-    for (int i = 2; i <= 5; i++) {
+    // Tronco Superior (no 0)
+    draw_circle(nodes[0].x, nodes[0].y, nodes[0].radius + 2.0f, darkFur, segs);
+    draw_circle(nodes[0].x, nodes[0].y, nodes[0].radius, furCol, segs);
+
+    // Peitoral / barriga cinza caracteristica
+    float bellyX = (nodes[0].x + nodes[1].x) * 0.5f;
+    float bellyY = (nodes[0].y + nodes[1].y) * 0.5f + 4.0f;
+    if (skinMode == 0) {
+        draw_circle(bellyX, bellyY, 15.0f, RGBA(155, 160, 168, 255), 20);
+    } else {
+        draw_circle(bellyX, bellyY, 14.0f, RGBA(175, 178, 182, 255), 6);
+    }
+
+    // Cotovelos e Maos (nos 3..6)
+    for (int i = 3; i <= 6; i++) {
         draw_circle(nodes[i].x, nodes[i].y, nodes[i].radius + 2.0f, darkFur, segs);
         draw_circle(nodes[i].x, nodes[i].y, nodes[i].radius, furCol, segs);
     }
 
-    float hx = nodes[1].x;
-    float hy = nodes[1].y;
+    // Cabeca (no 2)
+    float hx = nodes[2].x;
+    float hy = nodes[2].y;
     draw_circle(hx - 22.0f, hy - 2.0f, 7.0f, RGBA(175, 180, 188, 255), segs);
     draw_circle(hx + 22.0f, hy - 2.0f, 7.0f, RGBA(175, 180, 188, 255), segs);
     draw_circle(hx, hy, 24.0f, darkFur, segs);
     draw_circle(hx, hy, 21.5f, furCol, segs);
 
     if (skinMode == 0) {
-        draw_circle(hx - 6.0f, hy - 6.0f, 7.5f, RGBA(245, 245, 250, 255), 16);
-        draw_circle(hx + 6.0f, hy - 6.0f, 7.5f, RGBA(245, 245, 250, 255), 16);
-        draw_circle(hx - 5.0f, hy - 6.0f, 3.8f, RGBA(12, 12, 16, 255), 12);
-        draw_circle(hx + 5.0f, hy - 6.0f, 3.8f, RGBA(12, 12, 16, 255), 12);
+        // Gilla VR: olhos grandes esbugalhados juntos e boca retangular escura
+        draw_circle(hx - 6.0f, hy - 6.0f, 8.0f, RGBA(245, 245, 250, 255), 18);
+        draw_circle(hx + 6.0f, hy - 6.0f, 8.0f, RGBA(245, 245, 250, 255), 18);
+        draw_circle(hx - 5.0f, hy - 6.0f, 4.0f, RGBA(12, 12, 16, 255), 14);
+        draw_circle(hx + 5.0f, hy - 6.0f, 4.0f, RGBA(12, 12, 16, 255), 14);
         draw_rect(hx - 11.0f, hy + 1.0f, 22.0f, 16.0f, RGBA(175, 180, 188, 255));
         draw_rect(hx - 8.0f, hy + 4.0f, 16.0f, 11.0f, RGBA(22, 14, 18, 255));
     } else {
+        // Gorilla Tag: mascara cinza em T facetada e olhos expressivos
         draw_rect(hx - 13.0f, hy - 10.0f, 26.0f, 11.0f, RGBA(185, 188, 192, 255));
         draw_rect(hx - 8.0f, hy + 1.0f, 16.0f, 15.0f, RGBA(185, 188, 192, 255));
-        draw_rect(hx - 10.0f, hy - 8.0f, 7.0f, 7.0f, RGBA(255, 255, 255, 255));
-        draw_rect(hx + 3.0f, hy - 8.0f, 7.0f, 7.0f, RGBA(255, 255, 255, 255));
+        draw_rect(hx - 10.5f, hy - 8.5f, 7.5f, 7.5f, RGBA(255, 255, 255, 255));
+        draw_rect(hx + 3.0f, hy - 8.5f, 7.5f, 7.5f, RGBA(255, 255, 255, 255));
         draw_rect(hx - 8.0f, hy - 6.0f, 4.0f, 4.0f, RGBA(15, 15, 18, 255));
-        draw_rect(hx + 5.0f, hy - 6.0f, 4.0f, 4.0f, RGBA(15, 15, 18, 255));
+        draw_rect(hx + 4.5f, hy - 6.0f, 4.0f, 4.0f, RGBA(15, 15, 18, 255));
         draw_rect(hx - 5.0f, hy + 10.0f, 10.0f, 2.5f, RGBA(45, 45, 50, 255));
     }
 
@@ -473,9 +558,7 @@ void render_scene(void) {
     }
 
     if (showControls) {
-        draw_rect(48, 28, 384, 216, RGBA(15, 18, 28, 235));
-        draw_rect(48, 28, 384, 3, RGBA(255, 195, 45, 255));
-        draw_rect(48, 241, 384, 3, RGBA(255, 195, 45, 255));
+        draw_controls_menu_gu();
     }
 
     unsigned int curCol = (grabbedNode != -1) ? RGBA(255, 70, 70, 255) : RGBA(255, 235, 90, 255);
@@ -484,11 +567,6 @@ void render_scene(void) {
 
     sceGuFinish();
     sceGuSync(0, 0);
-
-    if (showControls) {
-        draw_controls_text();
-    }
-
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
@@ -544,7 +622,7 @@ int main(void) {
 
             if (pad.Buttons & PSP_CTRL_CROSS) {
                 if (grabbedNode == -1) {
-                    float bestDist = 34.0f;
+                    float bestDist = 36.0f;
                     for (int i = 1; i < NUM_NODES; i++) {
                         float dx = nodes[i].x - curX;
                         float dy = nodes[i].y - curY;
